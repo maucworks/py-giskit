@@ -6,9 +6,9 @@ already holds: hashing, path rules, case-fold uniqueness, and
 truth. There is deliberately no second canonicalization here.
 
 The result is unsigned (no ``signature`` key): the app signs it with
-``dpp sign`` as a subprocess. Until then it is a working state and
-fails full schema validation -- ``dpp verify`` reads it as
-``incomplete`` with all source checks green; after ``dpp sign`` it
+``dpp sign`` as a subprocess. Until then it is a working state: the
+released CLI reports schema-fail on the missing signature (with
+``manifest_id`` ok) and runs no source checks; after ``dpp sign`` it
 reads fully green.
 """
 
