@@ -306,6 +306,25 @@ files = [
 ]
 
 [[package]]
+name = "dpp-spec"
+version = "1.0.1"
+description = "DPP spec helpers: canonicalization, manifest_id, schema validation (MIT)"
+optional = true
+python-versions = ">=3.12"
+groups = ["main"]
+markers = "python_version == \"3.12\" and extra == \"dpp\""
+files = [
+    {file = "dpp_spec-1.0.1-py3-none-any.whl", hash = "sha256:832647491fd577928e74931aafb616173fc52b4b5f7f772f42ae71625fd4f8f4"},
+    {file = "dpp_spec-1.0.1.tar.gz", hash = "sha256:bca0ac69f2eb0a4ab31282e0f0f6f2cdd8daa1ef40002c447063f0b5abd06ea4"},
+]
+
+[package.dependencies]
+jsonschema = ">=4.21"
+
+[package.extras]
+dev = ["mypy (>=1.10)", "pytest (>=8.2)", "ruff (>=0.6)", "types-jsonschema (>=4.21)"]
+
+[[package]]
 name = "exceptiongroup"
 version = "1.3.1"
 description = "Backport of PEP 654 (exception groups)"
@@ -2107,9 +2126,10 @@ dev = ["pytest", "setuptools"]
 
 [extras]
 all = ["ifcopenshell", "pygltflib"]
+dpp = ["dpp-spec"]
 ifc = ["ifcopenshell", "pygltflib"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.13"
-content-hash = "953f1ff3f043c9c96c1378fb27b0594d28019afdc77c160d2dabdfce70643f7e"
+content-hash = "b5131c78ede9cbfbc5ce08b96dcaae5892c972758b22bc7e8e6864813e904227"
