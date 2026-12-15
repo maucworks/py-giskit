@@ -143,6 +143,24 @@ next to the normative spec helpers). Import rule: this package imports
 never `data-provenance-protocol` (GPL), key tooling, or providers, and core
 never imports it. Signing stays `dpp sign` (subprocess) in the app.
 
+```python
+from giskit.provenance import build_collection
+
+manifest = build_collection(
+    [{
+        "name": "responses/bgt.geojson",  # relative path of the stored body
+        "url": "https://api.pdok.nl/lv/bgt/ogc/v1_0/collections/wegdeel",
+        "fetch_time": "2026-12-10T14:02:11Z",
+        "body": body_bytes,  # the stored bytes; response_hash covers these
+        "provider": "pdok", "service": "bgt", "layer": "wegdeel",
+        "features": 3, "received_hash": "sha256:…",
+    }],
+    tool="my-tool", session_id="session-001", signed_by="my-signer",
+)
+# Unsigned dpp-collection/1.0 dict (no `signature` key): the app signs
+# it with `dpp sign`. Needs the `dpp` extra: pip install pygiskit[dpp]
+```
+
 ### Key Refactorings (2026)
 
 - **CLI Reduction**: 744 → 189 lines (74% reduction) - business logic extracted to core modules
