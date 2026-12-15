@@ -158,7 +158,8 @@ manifest = build_collection(
     tool="my-tool", session_id="session-001", signed_by="my-signer",
 )
 # Unsigned dpp-collection/1.0 dict (no `signature` key): the app signs
-# it with `dpp sign`. Needs the `dpp` extra: pip install pygiskit[dpp]
+# it with `dpp sign`. Needs the `dpp` extra on Python 3.12+:
+# pip install 'pygiskit[dpp]; python_version >= "3.12"'
 ```
 
 ### Key Refactorings (2026)

@@ -45,6 +45,10 @@ def _check_name(name: Any) -> str:
         raise CollectionError(f"source name must be relative, got {name!r}")
     if ".." in name.split("/"):
         raise CollectionError(f"source name must not contain '..', got {name!r}")
+    if "\\" in name:
+        raise CollectionError(
+            f"source name must not contain backslashes (ZIP-slip on Windows), got {name!r}"
+        )
     return name
 
 
@@ -78,13 +82,18 @@ def build_collection(
 
     Raises:
         CollectionError: On missing keys, bad timestamps, illegal
-            paths, or names that collide under case folding -- always
-            before any byte is hashed.
-        ImportError: If the ``dpp`` extra is not installed.
+            paths, names that collide under case folding, or an empty
+            source list -- always before any byte is hashed. An empty
+            manifest is never valid (the schema requires at least one
+            source), so it fails here instead of shipping.
+        ImportError: If the ``dpp`` extra (Python 3.12+) is not installed.
     """
     from giskit.provenance import require_spec
 
     spec = require_spec()
+
+    if not sources:
+        raise CollectionError("at least one source is required")
 
     stamp = created or _utc_now()
     _check_timestamp(stamp, "created")

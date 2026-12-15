@@ -38,14 +38,16 @@ def require_spec() -> Any:
     the call stack.
 
     Raises:
-        ImportError: If the ``dpp`` extra is not installed.
+        ImportError: If the ``dpp`` extra is not installed (it needs
+            Python 3.12+: on older Pythons the extra resolves to
+            nothing, so install there also fails with this message).
     """
     try:
         import dpp_spec
     except ImportError as e:
         raise ImportError(
-            "giskit.provenance needs the 'dpp' extra "
-            "(poetry install --extras dpp / pip install pygiskit[dpp])"
+            "giskit.provenance needs the 'dpp' extra on Python 3.12+ "
+            "(poetry install --extras dpp / pip install 'pygiskit[dpp]; python_version >= \"3.12\"')"
         ) from e
     return dpp_spec
 
