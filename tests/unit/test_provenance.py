@@ -230,6 +230,10 @@ def test_rejects_bad_input():
         build_collection(_sources(first={"name": "responses/../a.geojson"}), created=STAMP)
     with pytest.raises(CollectionError, match="must be bytes"):
         build_collection(_sources(first={"body": "not-bytes"}), created=STAMP)
+    with pytest.raises(CollectionError, match=r"backslashes"):
+        build_collection(_sources(first={"name": "responses\\bgt_wegdeel.geojson"}), created=STAMP)
+    with pytest.raises(CollectionError, match="at least one source"):
+        build_collection([], created=STAMP)
 
 
 def test_extensions_omitted_without_domain_keys():

@@ -3,6 +3,11 @@
 Download spatial data for any location, any provider, anywhere.
 """
 
-__version__ = "0.1.0-dev"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("pygiskit")
+except PackageNotFoundError:
+    __version__ = "0.0.0+unknown"
 
 __all__ = ["__version__"]
