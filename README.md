@@ -134,6 +134,15 @@ Protocol Layer (giskit/protocols/)
    └─ OGCFeaturesProtocol, WFSProtocol
 ```
 
+### Provenance (DPP collection manifests)
+
+`giskit/provenance/` builds unsigned `dpp-collection/1.0` manifests and is
+the only place manifest-building logic lives (no second implementation
+next to the normative spec helpers). Import rule: this package imports
+**only** `dpp-spec` (MIT, optional `dpp` extra) and the standard library —
+never `data-provenance-protocol` (GPL), key tooling, or providers, and core
+never imports it. Signing stays `dpp sign` (subprocess) in the app.
+
 ### Key Refactorings (2026)
 
 - **CLI Reduction**: 744 → 189 lines (74% reduction) - business logic extracted to core modules

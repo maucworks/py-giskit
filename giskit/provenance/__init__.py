@@ -14,9 +14,17 @@ signs the result with `dpp sign` as a subprocess.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-__all__ = ["DPP_SPEC_MIN_VERSION", "require_spec"]
+if TYPE_CHECKING:
+    from giskit.provenance.collection import CollectionError, build_collection
+
+__all__ = [
+    "CollectionError",
+    "DPP_SPEC_MIN_VERSION",
+    "build_collection",
+    "require_spec",
+]
 
 DPP_SPEC_MIN_VERSION = "1.0.1"
 
@@ -40,3 +48,12 @@ def require_spec() -> Any:
             "(poetry install --extras dpp / pip install pygiskit[dpp])"
         ) from e
     return dpp_spec
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy facade: importing this package never requires ``dpp_spec``."""
+    if name in {"build_collection", "CollectionError"}:
+        from giskit.provenance import collection as _collection
+
+        return getattr(_collection, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
