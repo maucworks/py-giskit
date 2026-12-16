@@ -90,10 +90,10 @@ def build_collection(
     """
     from giskit.provenance import require_spec
 
-    spec = require_spec()
-
     if not sources:
         raise CollectionError("at least one source is required")
+
+    spec = require_spec()
 
     stamp = created or _utc_now()
     _check_timestamp(stamp, "created")
