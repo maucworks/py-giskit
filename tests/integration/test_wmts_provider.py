@@ -36,7 +36,6 @@ class TestWMTSProviderConfiguration:
         assert "luchtfoto.actueel_25cm" in provider.protocols
         assert "luchtfoto.actueel_8cm" in provider.protocols
         assert "brt-achtergrondkaart.standaard" in provider.protocols
-        assert "satellite.actueel" in provider.protocols
 
     @pytest.mark.integration
     def test_supported_protocols(self):

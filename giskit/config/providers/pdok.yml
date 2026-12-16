@@ -149,18 +149,26 @@ services:
     format: cityjson
     protocol: ogc-features
   brt-achtergrondkaart:
-    url: https://api.pdok.nl/kadaster/brt-achtergrondkaart/ogc/v1
-    title: BRT Achtergrondkaart (OGC API)
+    url: https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0
+    title: BRT Achtergrondkaart (WMTS v2)
     category: maps
-    description: Background map derived from TOP10NL, served via OGC API Features (WMTS endpoints no longer available)
+    description: Background map derived from TOP10NL, via WMTS (the OGC API endpoint is Tiles-only and has no Features collections)
     keywords:
     - brt
-    - topography
-    - background
-    - basemap
+    - achtergrondkaart
+    - kaart
+    - tiles
+    tile_format: png
+    tile_matrix_set: EPSG:28992
+    layers:
+      standaard: standaard
+      grijs: grijs
+      pastel: pastel
+      water: water
+      labels: labels
     quirks: []
-    protocol: ogc-features
-    # Note: All WMTS versions (v1_0, v2_0, v3_0) return 404. OGC API is the current endpoint.
+    protocol: wmts
+    # Note: WMTS v1_0 returns 404; v2_0 verified live 2026-11-13. OGC API endpoint serves only vector tiles (no /collections).
   top10nl:
     url: https://api.pdok.nl/brt/top10nl/ogc/v1/
     title: BRT TOP10NL
@@ -235,6 +243,19 @@ services:
     - inspire
     quirks: []
     protocol: ogc-features
+  cbs-wijken-buurten-2025:
+    url: https://api.pdok.nl/cbs/wijken-en-buurten-2025/ogc/v1
+    title: CBS Wijken en Buurten 2025
+    category: statistics
+    description: Neighborhoods and districts with demographic statistics for 2025
+    keywords:
+    - cbs
+    - wijken
+    - buurten
+    - demografie
+    - statistiek
+    quirks: []
+    protocol: ogc-features
   cbs-wijken-buurten-2024:
     url: https://api.pdok.nl/cbs/wijken-en-buurten-2024/ogc/v1
     title: CBS Wijken en Buurten 2024
@@ -263,9 +284,11 @@ services:
     protocol: ogc-features
   cbs-wijken-buurten-2022:
     url: https://api.pdok.nl/cbs/wijken-en-buurten-2022/ogc/v1
-    title: CBS Wijken en Buurten 2022
+    title: CBS Wijken en Buurten 2022 (VERWIJDERD)
     category: statistics
-    description: Neighborhoods and districts with demographic statistics for 2022
+    description: >
+      REMOVED - endpoint returns 404 (verified 2026-11-13).
+      Use cbs-wijken-buurten-2025 (or 2023/2024) instead.
     keywords:
     - cbs
     - wijken
@@ -274,6 +297,8 @@ services:
     - statistiek
     quirks: []
     protocol: ogc-features
+    disabled: true
+    # Note: retired by PDOK; 2025 edition verified live 2026-11-13.
   cbs-gebiedsindelingen:
     url: https://api.pdok.nl/cbs/gebiedsindelingen/ogc/v1
     title: CBS Gebiedsindelingen 2016-heden
@@ -642,15 +667,19 @@ services:
     protocol: ogc-features
   drone-nofly:
     url: https://api.pdok.nl/lvnl/drone-no-flyzones/ogc/v1/
-    title: Drone No-Fly Zones
+    title: Drone No-Fly Zones (VERWIJDERD)
     category: aviation
-    description: Restricted airspace for drones
+    description: >
+      REMOVED - taken out of production by PDOK on 2026-06-30 at the request of
+      LVNL. No replacement feed published. Endpoint returns 404 (verified 2026-11-13).
     keywords:
     - drone
     - luchtruim
     - vliegverbod
     quirks: []
     protocol: ogc-features
+    disabled: true
+    # Note: see https://www.pdok.nl/nieuws - dataset Drone no-fly Zones uit productie.
   bag3d:
     url: https://api.3dbag.nl
     title: 3D BAG
@@ -797,7 +826,9 @@ services:
     url: https://service.pdok.nl/hwh/satellietbeeld/wmts/v1_0
     title: Satellietbeelden Nederland (VERWIJDERD)
     category: imagery
-    description: Satellite imagery - this service has been removed from PDOK (404). No replacement available.
+    description: >
+      REMOVED - this service returns 404 and has been removed from the PDOK catalog.
+      No replacement available. Endpoint verified dead 2026-11-13.
     keywords:
     - satellite
     - sentinel
@@ -807,4 +838,5 @@ services:
     layers:
       actueel: 2023_ortho25
     protocol: wmts
-    # Note: This service no longer exists (404). Removed from PDOK catalog.
+    disabled: true
+    # Note: endpoint 404 since 2026. Removed from PDOK catalog, no replacement.
