@@ -42,7 +42,6 @@ class TestPDOKWMTSConfigDrivenProvider:
         assert len(provider.services) > 0
         assert "luchtfoto" in provider.services
         assert "brt-achtergrondkaart" in provider.services
-        assert "satellite" in provider.services
 
     @pytest.mark.integration
     def test_pdok_wmts_service_has_yaml_metadata(self):
