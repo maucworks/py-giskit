@@ -18,15 +18,18 @@ import gzip
 import io
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import ifcopenshell
 import ifcopenshell.geom
 import numpy as np
 import pygltflib
 
+from giskit.core.sources import format_sources_text
+
 if TYPE_CHECKING:
     from giskit.core.raster import RasterResult
+    from giskit.core.sources import SourceAttribution
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,16 @@ class GLBExporter:
 
         return "\n".join(instructions)
 
+    @staticmethod
+    def _save_gltf(gltf: pygltflib.GLTF2, glb_path: Path) -> None:
+        """Save while preserving asset metadata.
+
+        pygltflib's ``GLTF2.save()`` replaces ``self.asset`` with its default
+        argument, so the populated asset must be passed explicitly.
+        """
+        asset = gltf.asset or pygltflib.Asset()
+        gltf.save(str(glb_path), asset=asset)
+
     def ifc_to_glb(
         self,
         ifc_path: Path,
@@ -70,6 +83,7 @@ class GLBExporter:
         generate_uvs: bool = True,
         center_model: bool = False,
         compress: bool = True,
+        sources: Optional[Sequence["SourceAttribution"]] = None,
     ) -> None:
         """Convert IFC file to GLB using ifcopenshell.geom.
 
@@ -80,6 +94,9 @@ class GLBExporter:
             generate_uvs: Generate UV coordinates (default: True)
             center_model: Center model at origin (default: False)
             compress: Gzip compress output (default: True, adds .gz extension)
+            sources: Attribution records. Writes ``asset.copyright`` and
+                ``asset.extras.giskit_sources``. When None, falls back to the
+                IfcProject Description text.
 
         Raises:
             RuntimeError: If dependencies are not available
@@ -116,11 +133,18 @@ class GLBExporter:
 
         # Build GLB
         logger.info("  Building GLB...")
-        gltf = self._build_gltf(meshes, materials_map)
+        copyright_text = None
+        if sources:
+            copyright_text = format_sources_text(list(sources))
+        elif sources is None:
+            copyright_text = self._project_description(ifc_file)
+        gltf = self._build_gltf(
+            meshes, materials_map, sources=sources, copyright_text=copyright_text
+        )
 
         # Write GLB file
         glb_path.parent.mkdir(parents=True, exist_ok=True)
-        gltf.save(str(glb_path))
+        self._save_gltf(gltf, glb_path)
 
         logger.info("GLB export complete: %s", glb_path)
 
@@ -267,8 +291,25 @@ class GLBExporter:
         for mesh in meshes:
             mesh["vertices"] -= center
 
+    @staticmethod
+    def _project_description(ifc_file: Any) -> Optional[str]:
+        """Read attribution text stored in the IFC project description."""
+        try:
+            projects = ifc_file.by_type("IfcProject")
+        except Exception:
+            return None
+        for project in projects:
+            description = getattr(project, "Description", None)
+            if description:
+                return str(description)
+        return None
+
     def _build_gltf(
-        self, meshes: List[Dict[str, Any]], materials_map: Dict[str, Dict[str, Any]]
+        self,
+        meshes: List[Dict[str, Any]],
+        materials_map: Dict[str, Dict[str, Any]],
+        sources: Optional[Sequence["SourceAttribution"]] = None,
+        copyright_text: Optional[str] = None,
     ) -> pygltflib.GLTF2:
         """Build glTF structure from meshes and materials.
 
@@ -406,6 +447,16 @@ class GLBExporter:
         # Add buffer
         gltf.buffers = [pygltflib.Buffer(byteLength=len(buffer_data))]
         gltf.set_binary_blob(bytes(buffer_data))
+
+        if copyright_text or sources:
+            if gltf.asset is None:
+                gltf.asset = pygltflib.Asset()
+            if copyright_text:
+                gltf.asset.copyright = copyright_text
+            if sources:
+                extras = gltf.asset.extras or {}
+                extras["giskit_sources"] = [source.to_dict() for source in sources]
+                gltf.asset.extras = extras
 
         return gltf
 
@@ -651,7 +702,7 @@ class GLBExporter:
                 layer_name=layer_name,
             )
 
-        gltf.save(str(glb_path))
+        self._save_gltf(gltf, glb_path)
         logger.info("Raster planes added to %s (%d layers)", glb_path, len(raster_layers))
 
 
@@ -662,6 +713,7 @@ def convert_ifc_to_glb(
     generate_uvs: bool = True,
     center_model: bool = False,
     compress: bool = True,
+    sources: Optional[Sequence["SourceAttribution"]] = None,
 ) -> None:
     """Convenience function to convert IFC to GLB.
 
@@ -685,6 +737,7 @@ def convert_ifc_to_glb(
         generate_uvs=generate_uvs,
         center_model=center_model,
         compress=compress,
+        sources=sources,
     )
 
 

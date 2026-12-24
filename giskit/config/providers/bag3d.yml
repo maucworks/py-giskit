@@ -4,6 +4,9 @@ provider:
   country: NL
   homepage: https://3dbag.nl
   license: CC-BY-4.0
+  license_url: https://creativecommons.org/licenses/by/4.0/
+  attribution: '© 3DBAG by tudelft3d and 3DGI'
+  attribution_url: https://docs.3dbag.nl/en/copyright/
   description: '3D building models of the Netherlands with multiple LOD (Level of Detail) levels.
 
     Based on BAG building footprints combined with AHN elevation data.

@@ -162,6 +162,32 @@ manifest = build_collection(
 # pip install 'pygiskit[dpp]; python_version >= "3.12"'
 ```
 
+### Source attribution
+
+Every successful download collects a source record from the provider metadata
+(provider, service, output layers, source URL, required credit, copyright URL,
+license, and a description of the transformations PyGISKit applied). The
+records travel into the artifacts so redistribution keeps the credit intact:
+
+| Output | Attribution carrier |
+|---|---|
+| GeoPackage | Aspatial `_sources` table (registered as `attributes` in `gpkg_contents`) |
+| GeoJSON | `giskit_sources` foreign member |
+| Shapefile / FlatGeobuf / raster sidecars | `<output>.sources.json` next to the data |
+| IFC | `IfcProject.Description` |
+| GLB | `asset.copyright` plus `asset.extras.giskit_sources` |
+| OBJ ZIP | `sources` in `manifest.json`, `README.txt`, and OBJ/MTL comment headers |
+
+For 3D BAG the record carries the required credit "© 3DBAG by tudelft3d and
+3DGI", a link to https://docs.3dbag.nl/en/copyright/, and the CC BY 4.0 license
+URL. Programmatic access:
+
+```python
+from giskit.core.sources import read_gpkg_sources
+
+sources = read_gpkg_sources(output_path)  # [] for files written before attribution support
+```
+
 ### Key Refactorings (2026)
 
 - **CLI Reduction**: 744 → 189 lines (74% reduction) - business logic extracted to core modules

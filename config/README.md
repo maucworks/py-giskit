@@ -131,6 +131,16 @@ services:
     status: healthy  # healthy | deprecated | moved
 ```
 
+Provider and service metadata accept four optional attribution fields. Service
+values override provider defaults:
+
+```yaml
+attribution: "© 3DBAG by tudelft3d and 3DGI"
+attribution_url: https://docs.3dbag.nl/en/copyright/
+license: CC-BY-4.0
+license_url: https://creativecommons.org/licenses/by/4.0/
+```
+
 ### Quirk Definition (`config/quirks/*.yml`)
 
 ```yaml
