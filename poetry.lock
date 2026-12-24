@@ -2132,4 +2132,4 @@ ifc = ["ifcopenshell", "pygltflib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.13"
-content-hash = "b5131c78ede9cbfbc5ce08b96dcaae5892c972758b22bc7e8e6864813e904227"
+content-hash = "233f2c7e06974e9d72901cf8529920c4ae97a4444c46665fd7e8022320357476"
