@@ -14,6 +14,7 @@ from giskit.core.constants import BGT_ALL_LAYERS_THRESHOLD
 from giskit.core.geocoding import geocode
 from giskit.core.raster import RasterResult
 from giskit.core.recipe import Dataset, Location, LocationType, Recipe
+from giskit.core.sources import SourceAttribution, merge_sources
 from giskit.core.spatial import transform_bbox, transform_point
 from giskit.providers.base import get_provider
 
@@ -40,6 +41,7 @@ class RecipeRunner:
         """
         self.recipe = recipe
         self.recipe_dir = recipe_dir
+        self.sources: list[SourceAttribution] = []
 
     async def execute(
         self, progress_callback: Optional[Callable[[str, float], None]] = None
@@ -55,6 +57,8 @@ class RecipeRunner:
             - vector_layers: dict mapping layer names to GeoDataFrames
             - raster_layers: dict mapping layer names to RasterResults
         """
+        self.sources = []
+
         # Calculate bounding box
         if progress_callback:
             progress_callback("Calculating bounding box...", 0.0)
@@ -113,8 +117,8 @@ class RecipeRunner:
 
         async def _download_one(
             dataset: Dataset,
-        ) -> tuple[str, Union[gpd.GeoDataFrame, RasterResult, None]]:
-            """Download a single dataset and return (provider_label, result_or_None)."""
+        ) -> tuple[str, Union[gpd.GeoDataFrame, RasterResult, None], Any]:
+            """Download a single dataset and return (provider_label, result, provider)."""
             provider = get_provider(dataset.provider)
             label = dataset.provider
             try:
@@ -124,14 +128,14 @@ class RecipeRunner:
                     output_path=output_path,
                     output_crs=self.recipe.output.crs,
                 )
-                return label, result
+                return label, result, provider
             except Exception as e:
                 logger.error(f"Failed to download {label}: {e}", exc_info=True)
-                return label, None
+                return label, None, provider
 
         async def _tracked_download(
             dataset: Dataset,
-        ) -> tuple[str, Union[gpd.GeoDataFrame, RasterResult, None]]:
+        ) -> tuple[str, Union[gpd.GeoDataFrame, RasterResult, None], Any]:
             """Wrap download with progress reporting."""
             nonlocal completed_count
             result = await _download_one(dataset)
@@ -153,27 +157,72 @@ class RecipeRunner:
         )
 
         # Collect results in recipe order — split raster and vector
-        for (label, result), dataset in zip(results, self.recipe.datasets, strict=False):
+        collected_sources: list[SourceAttribution] = []
+        for (label, result, provider), dataset in zip(results, self.recipe.datasets, strict=False):
             if result is None:
                 continue
             if isinstance(result, RasterResult):
                 logger.info(f"Downloaded raster layer '{result.layer_name}' from {label}")
                 raster_layers[result.layer_name] = result
+                collected_sources.append(
+                    await self._build_source(provider, dataset, [result.layer_name])
+                )
             elif isinstance(result, gpd.GeoDataFrame):
                 if not result.empty:
                     logger.info(f"Downloaded {len(result)} features from {label}")
-                    self._normalize_layer_names(layers, result, dataset)
+                    written_layers = self._normalize_layer_names(layers, result, dataset)
+                    collected_sources.append(
+                        await self._build_source(provider, dataset, written_layers)
+                    )
                 else:
                     logger.warning(f"No features found for {label}")
 
+        self.sources = merge_sources(collected_sources)
         return layers, raster_layers
+
+    async def _build_source(
+        self, provider: Any, dataset: Dataset, layers: list[str]
+    ) -> SourceAttribution:
+        """Build an attribution record for one successful dataset download."""
+        service = dataset.service or dataset.provider
+
+        metadata: dict[str, Any] = {}
+        try:
+            value = provider.get_metadata()
+            if asyncio.iscoroutine(value):
+                value = await value
+            if isinstance(value, dict):
+                metadata = value
+        except Exception as e:  # attribution must never break a download
+            logger.warning("Could not read metadata for source attribution: %s", e)
+
+        service_info: dict[str, Any] = {}
+        try:
+            value = provider.get_service_info(service)
+            if asyncio.iscoroutine(value):
+                value = await value
+            if isinstance(value, dict):
+                service_info = value
+        except Exception as e:
+            logger.warning("Could not read service info for source attribution: %s", e)
+
+        def clean(data: dict[str, Any]) -> dict[str, Any]:
+            return {k: v for k, v in data.items() if v is None or isinstance(v, str)}
+
+        return SourceAttribution.from_metadata(
+            provider=dataset.provider,
+            service=service,
+            metadata=clean(metadata),
+            service_info=clean(service_info),
+            layers=layers,
+        )
 
     def _normalize_layer_names(
         self,
         layers: dict[str, gpd.GeoDataFrame],
         gdf: gpd.GeoDataFrame,
         dataset: Dataset,
-    ) -> None:
+    ) -> list[str]:
         """Normalize layer names and add to layers dictionary.
 
         Handles multi-layer datasets (with _collection or _layer columns) and
@@ -185,6 +234,7 @@ class RecipeRunner:
             dataset: Dataset specification
         """
         service = dataset.service or dataset.provider
+        written_layers: list[str] = []
 
         # Check if gdf has collection/layer information (from multi-layer downloads)
         if "_collection" in gdf.columns:
@@ -195,6 +245,7 @@ class RecipeRunner:
                 normalized_name = self._to_snake_case(collection_name)
                 full_layer_name = f"{service}_{normalized_name}"
                 layers[full_layer_name] = layer_gdf
+                written_layers.append(full_layer_name)
 
         elif "_layer" in gdf.columns:
             # Alternative layer column name
@@ -204,6 +255,7 @@ class RecipeRunner:
                 normalized_name = self._to_snake_case(layer_name)
                 full_layer_name = f"{service}_{normalized_name}"
                 layers[full_layer_name] = layer_gdf
+                written_layers.append(full_layer_name)
 
         else:
             # Single layer - use service name or first layer from request
@@ -212,6 +264,9 @@ class RecipeRunner:
             else:
                 layer_name = service
             layers[layer_name] = gdf
+            written_layers.append(layer_name)
+
+        return written_layers
 
     @staticmethod
     def _to_snake_case(name: str) -> str:

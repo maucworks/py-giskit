@@ -6,11 +6,13 @@ Exports GeoPackage layers to YAML-configured colors and materials.
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import ifcopenshell
 import ifcopenshell.api
 import ifcopenshell.api.owner.settings as owner_settings
+
+from giskit.core.sources import SourceAttribution, format_sources_text, read_gpkg_sources
 
 from .layer_exporter import LayerExporter
 from .materials import MaterialsManager
@@ -102,6 +104,7 @@ class IFCExporter:
         site_name: str = "Site",
         ref_x: Optional[float] = None,
         ref_y: Optional[float] = None,
+        sources: Optional[Sequence[SourceAttribution]] = None,
     ) -> None:
         """Export GeoPackage to IFC file.
 
@@ -120,6 +123,8 @@ class IFCExporter:
             site_name: Name for the IFC site
             ref_x: Reference point X (auto-detect if None)
             ref_y: Reference point Y (auto-detect if None)
+            sources: Attribution records for IfcProject.Description. Reads the
+                GeoPackage ``_sources`` table when None.
         """
         logger.info(f"Exporting to IFC: {output_path}")
 
@@ -137,13 +142,16 @@ class IFCExporter:
         # Clean site name to avoid Blender crash
         site_name = clean_ifc_name(site_name)
 
+        effective_sources = self._resolve_sources(db_path, sources)
+
         # Create IFC structure (Site always at 0,0,0 with IfcMapConversion)
-        self._create_project(site_name)
+        self._create_project(site_name, sources=effective_sources)
         self._create_site(site_name)
 
         # Determine which layers to export
         if layers is None:
             layers = self._get_available_layers(db_path)
+        layers = [layer for layer in layers if layer not in ("_metadata", "_sources")]
 
         # Filter out excluded layers
         if exclude_layers:
@@ -191,7 +199,30 @@ class IFCExporter:
         for entity_type, count in sorted(total_stats.items()):
             logger.info(f"  - {entity_type}: {count}")
 
-    def _create_project(self, site_name: str) -> None:
+    @staticmethod
+    def _resolve_sources(
+        db_path: Path, sources: Optional[Sequence[SourceAttribution]]
+    ) -> list[SourceAttribution]:
+        """Use explicit sources, else read the GeoPackage ``_sources`` table."""
+        if sources is not None:
+            return list(sources)
+        try:
+            stored = read_gpkg_sources(Path(db_path))
+        except Exception as e:
+            logger.warning("Could not read source attribution from %s: %s", db_path, e)
+            return []
+        resolved = []
+        for source in stored:
+            suffix = "converted to IFC by PyGISKit"
+            if suffix not in source.changes:
+                changes = f"{source.changes}; {suffix}" if source.changes else suffix
+                source = source.with_changes(changes)
+            resolved.append(source)
+        return resolved
+
+    def _create_project(
+        self, site_name: str, sources: Optional[Sequence[SourceAttribution]] = None
+    ) -> None:
         """Create IFC Project with metadata."""
         # Keep underscores in name - Blender only crashes when suffix after LAST dot is non-numeric
         # Underscores are safe
@@ -203,6 +234,11 @@ class IFCExporter:
             ifc_class="IfcProject",
             name=f"GISKit Export - {site_name}",
         )
+
+        if sources:
+            self.project.Description = "Data sources and licenses\n\n" + format_sources_text(
+                list(sources)
+            )
 
         # Set project metadata
         person = self.ifc.createIfcPerson(None, self.author, None, None, None, None, None, None)

@@ -12,7 +12,7 @@ All config-driven providers share these features:
 
 from typing import Any
 
-from giskit.config import load_services
+from giskit.config import get_provider_config, load_services
 from giskit.providers.base import Provider
 
 
@@ -47,6 +47,8 @@ class ConfigDrivenProvider(Provider):
         # Load services from config
         fallback = kwargs.get("fallback_services", None)
         self.services = load_services(name, fallback=fallback)
+        provider_config = get_provider_config(name) or {}
+        self.metadata = provider_config.get("metadata", {})
 
         if not self.services:
             raise ValueError(
@@ -143,6 +145,12 @@ class ConfigDrivenProvider(Provider):
         return {
             "name": self.name,
             "description": f"{protocol_str.upper()} provider: {self.name}",
+            "title": self.metadata.get("title", self.name),
+            "homepage": self.metadata.get("homepage", ""),
+            "license": self.metadata.get("license", ""),
+            "license_url": self.metadata.get("license_url", ""),
+            "attribution": self.metadata.get("attribution", ""),
+            "attribution_url": self.metadata.get("attribution_url", ""),
             "total_services": len(self.services),
             "categories": categories,
             "services": list(self.services.keys()),

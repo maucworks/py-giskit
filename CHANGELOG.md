@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OBJ Export**: Complete rewrite to use `ifcopenshell.geom` for proper triangulation instead of manual fan triangulation - dramatically improves mesh quality and consistency with GLB exports
 
 ### Added
+- **Source Attribution**: Provider/source credits now travel from recipe execution into GeoPackage `_sources`, GeoJSON, IFC, GLB, OBJ, and sidecar metadata; includes the required 3D BAG attribution and license links
 - **OBJ ZIP Export**: New automated export format that converts IFC to OBJ with proper materials - works from IFC files using `ifcopenshell.geom` for consistent geometry with GLB exports
   - Smart layer name extraction from IFC Property Sets (e.g., `bag3d_lod22`, `bgt_wegdeel`)
   - Flat ZIP structure with layer-based OBJ/MTL files

@@ -10,11 +10,16 @@ import json
 import zipfile
 from io import StringIO
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import ifcopenshell
 import ifcopenshell.geom
 import numpy as np
+
+from giskit.core.sources import format_sources_text
+
+if TYPE_CHECKING:
+    from giskit.core.sources import SourceAttribution
 
 
 class OBJZipExporter:
@@ -42,6 +47,7 @@ class OBJZipExporter:
         ifc_path: Path,
         output_zip_path: Path,
         use_world_coords: bool = True,
+        sources: Optional[Sequence["SourceAttribution"]] = None,
     ) -> None:
         """Convert IFC file to OBJ+MTL ZIP using ifcopenshell.geom.
 
@@ -81,7 +87,18 @@ class OBJZipExporter:
 
         # Build OBJ ZIP
         print("  Building OBJ ZIP...")
-        self._build_obj_zip(layers_data, output_zip_path)
+        effective_sources = list(sources) if sources else []
+        description_text = (
+            format_sources_text(effective_sources)
+            if effective_sources
+            else (self._project_description(ifc_file) if sources is None else None)
+        )
+        self._build_obj_zip(
+            layers_data,
+            output_zip_path,
+            sources=effective_sources,
+            description_text=description_text,
+        )
 
         print(f"✓ OBJ ZIP export complete: {output_zip_path}")
 
@@ -236,8 +253,31 @@ class OBJZipExporter:
             return self._extract_color_from_material(mat)
         return (0.8, 0.8, 0.8, 1.0)
 
+    @staticmethod
+    def _project_description(ifc_file: Any) -> Optional[str]:
+        """Read attribution text stored in the IFC project description."""
+        try:
+            projects = ifc_file.by_type("IfcProject")
+        except Exception:
+            return None
+        for project in projects:
+            description = getattr(project, "Description", None)
+            if description:
+                return str(description)
+        return None
+
+    @staticmethod
+    def _comment_lines(text: Optional[str]) -> str:
+        if not text:
+            return ""
+        return "".join(f"# {line}\n" for line in text.splitlines())
+
     def _build_obj_zip(
-        self, layers_data: Dict[str, List[Dict[str, Any]]], output_zip_path: Path
+        self,
+        layers_data: Dict[str, List[Dict[str, Any]]],
+        output_zip_path: Path,
+        sources: Optional[Sequence["SourceAttribution"]] = None,
+        description_text: Optional[str] = None,
     ) -> None:
         """Build OBJ ZIP file from layers data.
 
@@ -257,13 +297,15 @@ class OBJZipExporter:
                 print(f"    - {layer_name} ({len(meshes)} mesh(es))...")
 
                 # Merge all meshes in layer into single OBJ
-                obj_text, materials = self._build_layer_obj(layer_name, meshes)
+                obj_text, materials = self._build_layer_obj(
+                    layer_name, meshes, description_text=description_text
+                )
 
                 # Write OBJ and MTL files
                 obj_filename = f"{layer_name}.obj"
                 mtl_filename = f"{layer_name}.mtl"
 
-                mtl_text = self._build_mtl(materials)
+                mtl_text = self._build_mtl(materials, description_text=description_text)
 
                 zf.writestr(obj_filename, obj_text)
                 zf.writestr(mtl_filename, mtl_text)
@@ -278,15 +320,24 @@ class OBJZipExporter:
                 )
 
             # Write manifest
-            manifest = {
+            manifest: Dict[str, Any] = {
                 "version": "1.0",
                 "generator": "giskit OBJZipExporter (ifcopenshell.geom)",
                 "layers": manifest_layers,
             }
-            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+            if sources:
+                manifest["sources"] = [source.to_dict() for source in sources]
+            zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+            if description_text:
+                readme = "Data sources and licenses\n\n" + description_text + "\n"
+                zf.writestr("README.txt", readme)
 
     def _build_layer_obj(
-        self, layer_name: str, meshes: List[Dict[str, Any]]
+        self,
+        layer_name: str,
+        meshes: List[Dict[str, Any]],
+        description_text: Optional[str] = None,
     ) -> Tuple[str, Dict[str, Tuple[float, float, float, float]]]:
         """Build OBJ text for a layer from multiple meshes.
 
@@ -302,6 +353,7 @@ class OBJZipExporter:
         # Header
         buf.write("# giskit OBJ export (ifcopenshell.geom)\n")
         buf.write(f"# layer: {layer_name}\n")
+        buf.write(self._comment_lines(description_text))
         buf.write(f"mtllib {layer_name}.mtl\n\n")
 
         # Track materials
@@ -339,7 +391,11 @@ class OBJZipExporter:
 
         return buf.getvalue(), materials
 
-    def _build_mtl(self, materials: Dict[str, Tuple[float, float, float, float]]) -> str:
+    def _build_mtl(
+        self,
+        materials: Dict[str, Tuple[float, float, float, float]],
+        description_text: Optional[str] = None,
+    ) -> str:
         """Build MTL text from materials dict.
 
         Args:
@@ -349,7 +405,9 @@ class OBJZipExporter:
             MTL text
         """
         buf = StringIO()
-        buf.write("# giskit OBJ materials\n\n")
+        buf.write("# giskit OBJ materials\n")
+        buf.write(self._comment_lines(description_text))
+        buf.write("\n")
 
         for material_id, (r, g, b, a) in sorted(materials.items()):
             buf.write(f"newmtl {material_id}\n")

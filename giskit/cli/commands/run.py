@@ -14,7 +14,13 @@ from giskit.core.runner import RecipeRunner
 console = Console()
 
 
-async def _execute_recipe(recipe: Recipe, recipe_dir: Path, console: Console, verbose: bool):
+async def _execute_recipe(
+    recipe: Recipe,
+    recipe_dir: Path,
+    console: Console,
+    verbose: bool,
+    runner_holder: list[RecipeRunner] | None = None,
+):
     """Execute a recipe asynchronously using RecipeRunner.
 
     Args:
@@ -22,12 +28,16 @@ async def _execute_recipe(recipe: Recipe, recipe_dir: Path, console: Console, ve
         recipe_dir: Directory containing the recipe file (for resolving relative paths)
         console: Rich console for output
         verbose: Verbose logging
+        runner_holder: Optional list receiving the runner so callers can read
+            ``runner.sources`` after execution
 
     Returns:
         Tuple of (vector_layers, raster_layers) or None
     """
     # Create runner
     runner = RecipeRunner(recipe, recipe_dir)
+    if runner_holder is not None:
+        runner_holder.append(runner)
 
     # Define progress callback for console output
     current_status = None
@@ -124,12 +134,21 @@ def run(recipe_path: Path, verbose: bool, dry_run: bool, log_level: str) -> None
 
         try:
             # Run async download - returns (vector_layers, raster_layers) tuple
-            result = asyncio.run(_execute_recipe(recipe, recipe_path.parent, console, verbose))
+            runner_holder: list[RecipeRunner] = []
+            result = asyncio.run(
+                _execute_recipe(
+                    recipe, recipe_path.parent, console, verbose, runner_holder=runner_holder
+                )
+            )
 
             # Save to output file using OutputManager
             if result is not None:
                 layers, raster_layers = result
-                output_manager = OutputManager(recipe, recipe_path.parent)
+                output_manager = OutputManager(
+                    recipe,
+                    recipe_path.parent,
+                    sources=runner_holder[0].sources if runner_holder else None,
+                )
 
                 # Define progress callback for console output
                 def output_progress(message: str, level: str) -> None:

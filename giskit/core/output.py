@@ -3,12 +3,22 @@
 import logging
 import tempfile
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import geopandas as gpd
 
 from giskit.core.raster import RasterResult
 from giskit.core.recipe import Recipe
+from giskit.core.sources import (
+    SourceAttribution,
+    merge_sources,
+    write_geojson_sources,
+    write_gpkg_sources,
+    write_sources_json,
+)
+from giskit.core.sources import (
+    with_changes as apply_source_changes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,15 +35,39 @@ class OutputManager:
     This separates output concerns from recipe execution and CLI presentation.
     """
 
-    def __init__(self, recipe: Recipe, recipe_dir: Path):
+    def __init__(
+        self,
+        recipe: Recipe,
+        recipe_dir: Path,
+        sources: Optional[Sequence[SourceAttribution]] = None,
+    ):
         """Initialize the OutputManager.
 
         Args:
             recipe: Recipe with output configuration
             recipe_dir: Directory containing recipe file (for resolving relative paths)
+            sources: Attribution records to embed in written artifacts
         """
         self.recipe = recipe
         self.recipe_dir = recipe_dir
+        self.sources = merge_sources(sources or [])
+
+    def _sources_for(self, changes: str) -> Optional[list[SourceAttribution]]:
+        """Return source records annotated for one output artifact."""
+        if not self.sources:
+            return None
+        return apply_source_changes(self.sources, changes)
+
+    def _change_text(self, artifact: str) -> str:
+        return (
+            f"Downloaded and reprojected to {self.recipe.output.crs}; "
+            f"converted to {artifact} by PyGISKit"
+        )
+
+    def _resolve_path(self, path: Path) -> Path:
+        """Resolve an export path relative to the recipe directory."""
+        path = Path(path)
+        return path if path.is_absolute() else self.recipe_dir / path
 
     def save_layers(
         self,
@@ -177,6 +211,15 @@ class OutputManager:
 
             logger.info("Raster layer '%s' saved: %s + %s", layer_name, tif_path, jpg_path)
 
+        if self.sources and written:
+            write_sources_json(
+                output_path.parent / f"{stem}.sources.json",
+                apply_source_changes(
+                    self.sources,
+                    "Downloaded raster data saved as GeoTIFF and JPEG by PyGISKit",
+                ),
+            )
+
         return written
 
     def _save_gpkg(
@@ -207,6 +250,10 @@ class OutputManager:
         # readable by QGIS, GDAL, and ArcGIS Pro without extra files.
         if raster_layers:
             self._save_rasters_to_gpkg(raster_layers, output_path, progress_callback)
+        if self.sources and output_path.exists():
+            write_gpkg_sources(
+                output_path, apply_source_changes(self.sources, self._change_text("GeoPackage"))
+            )
         if progress_callback:
             progress_callback(
                 f"Successfully saved {total_features} features in {len(layers)} layers to {output_path}",
@@ -246,6 +293,14 @@ class OutputManager:
             raise ValueError(f"Unknown single-layer format: {format_name}")
 
         combined.to_file(output_path, driver=driver)
+
+        if self.sources:
+            artifact = {"geojson": "GeoJSON", "shp": "Shapefile", "fgb": "FlatGeobuf"}[format_name]
+            artifact_sources = apply_source_changes(self.sources, self._change_text(artifact))
+            if format_name == "geojson":
+                write_geojson_sources(output_path, artifact_sources)
+            else:
+                write_sources_json(Path(str(output_path) + ".sources.json"), artifact_sources)
 
         if progress_callback:
             progress_callback(
@@ -289,6 +344,12 @@ class OutputManager:
                 save_gdf = self._clean_internal_columns(gdf)
                 save_gdf.to_file(tmp_path, driver="GPKG", layer=layer_name)
                 total_features += len(save_gdf)
+
+            if self.sources:
+                write_gpkg_sources(
+                    tmp_path,
+                    apply_source_changes(self.sources, self._change_text("GeoPackage")),
+                )
 
             if progress_callback:
                 progress_callback(f"Converting {total_features} features to IFC format...", "info")
@@ -339,6 +400,7 @@ class OutputManager:
                     if self.recipe.output.ifc_export
                     else True,
                     site_name=site_name,
+                    sources=self._sources_for(self._change_text("IFC")),
                 )
 
                 if versioned_path.exists():
@@ -401,6 +463,12 @@ class OutputManager:
                 save_gdf.to_file(tmp_gpkg_path, driver="GPKG", layer=layer_name)
                 total_features += len(save_gdf)
 
+            if self.sources:
+                write_gpkg_sources(
+                    tmp_gpkg_path,
+                    apply_source_changes(self.sources, self._change_text("GeoPackage")),
+                )
+
             if progress_callback:
                 progress_callback(f"Converting {total_features} features to IFC...", "info")
 
@@ -430,6 +498,7 @@ class OutputManager:
                 if self.recipe.output.ifc_export
                 else True,
                 site_name=site_name,
+                sources=self._sources_for(self._change_text("IFC")),
             )
 
             if progress_callback:
@@ -455,6 +524,7 @@ class OutputManager:
                 compress=self.recipe.output.ifc_export.glb_compress
                 if self.recipe.output.ifc_export
                 else True,
+                sources=self._sources_for(self._change_text("IFC and GLB")),
             )
 
             # Embed raster layers as textured ground planes
@@ -502,10 +572,9 @@ class OutputManager:
         if not self.recipe.output.ifc_export:
             return
 
+        ifc_path = self._resolve_path(self.recipe.output.ifc_export.path)
         if progress_callback:
-            progress_callback(
-                f"Auto-exporting to IFC: {self.recipe.output.ifc_export.path}", "info"
-            )
+            progress_callback(f"Auto-exporting to IFC: {ifc_path}", "info")
 
         try:
             from giskit.exporters.ifc import IFCExporter
@@ -529,15 +598,16 @@ class OutputManager:
             # Export
             exporter.export(
                 db_path=gpkg_path,
-                output_path=self.recipe.output.ifc_export.path,
+                output_path=ifc_path,
                 layers=None,
                 normalize_z=self.recipe.output.ifc_export.normalize_z,
                 site_name=site_name,
+                sources=self._sources_for(self._change_text("IFC")),
             )
 
             # Show file size
-            if self.recipe.output.ifc_export.path.exists():
-                size_mb = self.recipe.output.ifc_export.path.stat().st_size / (1024 * 1024)
+            if ifc_path.exists():
+                size_mb = ifc_path.stat().st_size / (1024 * 1024)
                 if progress_callback:
                     progress_callback(
                         f"IFC export complete: {self.recipe.output.ifc_export.path} ({size_mb:.1f} MB)",
@@ -584,10 +654,10 @@ class OutputManager:
         if not self.recipe.output.ifc_export or not self.recipe.output.ifc_export.glb_path:
             return
 
+        glb_path = self._resolve_path(self.recipe.output.ifc_export.glb_path)
+        ifc_path = self._resolve_path(self.recipe.output.ifc_export.path)
         if progress_callback:
-            progress_callback(
-                f"Auto-exporting to GLB: {self.recipe.output.ifc_export.glb_path}", "info"
-            )
+            progress_callback(f"Auto-exporting to GLB: {glb_path}", "info")
 
         try:
             from giskit.exporters.glb_exporter import GLBExporter
@@ -600,31 +670,32 @@ class OutputManager:
                 return
 
             glb_exporter.ifc_to_glb(
-                ifc_path=self.recipe.output.ifc_export.path,
-                glb_path=self.recipe.output.ifc_export.glb_path,
+                ifc_path=ifc_path,
+                glb_path=glb_path,
                 use_world_coords=self.recipe.output.ifc_export.glb_use_world_coords,
                 center_model=self.recipe.output.ifc_export.glb_center_model,
+                sources=self._sources_for(self._change_text("IFC and GLB")),
             )
 
             # Embed raster layers as textured ground planes
-            if raster_layers and self.recipe.output.ifc_export.glb_path.exists():
+            if raster_layers and glb_path.exists():
                 if progress_callback:
                     progress_callback(
                         f"Embedding {len(raster_layers)} raster layer(s) as ground planes...",
                         "info",
                     )
                 glb_exporter.add_raster_planes_to_glb(
-                    glb_path=self.recipe.output.ifc_export.glb_path,
+                    glb_path=glb_path,
                     raster_layers=raster_layers,
                     ref_x=ref_x,
                     ref_y=ref_y,
                 )
 
-            if self.recipe.output.ifc_export.glb_path.exists():
-                glb_mb = self.recipe.output.ifc_export.glb_path.stat().st_size / (1024 * 1024)
+            if glb_path.exists():
+                glb_mb = glb_path.stat().st_size / (1024 * 1024)
                 if progress_callback:
                     progress_callback(
-                        f"GLB export complete: {self.recipe.output.ifc_export.glb_path} ({glb_mb:.1f} MB)",
+                        f"GLB export complete: {glb_path} ({glb_mb:.1f} MB)",
                         "success",
                     )
 
@@ -645,10 +716,10 @@ class OutputManager:
         if not self.recipe.output.ifc_export or not self.recipe.output.ifc_export.obj_zip_path:
             return
 
+        obj_zip_path = self._resolve_path(self.recipe.output.ifc_export.obj_zip_path)
+        ifc_path = self._resolve_path(self.recipe.output.ifc_export.path)
         if progress_callback:
-            progress_callback(
-                f"Auto-exporting to OBJ ZIP: {self.recipe.output.ifc_export.obj_zip_path}", "info"
-            )
+            progress_callback(f"Auto-exporting to OBJ ZIP: {obj_zip_path}", "info")
 
         try:
             from giskit.exporters.obj_zip_exporter import OBJZipExporter
@@ -661,16 +732,17 @@ class OutputManager:
                 return
 
             obj_exporter.ifc_to_obj_zip(
-                ifc_path=self.recipe.output.ifc_export.path,
-                output_zip_path=self.recipe.output.ifc_export.obj_zip_path,
+                ifc_path=ifc_path,
+                output_zip_path=obj_zip_path,
                 use_world_coords=True,
+                sources=self._sources_for(self._change_text("IFC and OBJ")),
             )
 
-            if self.recipe.output.ifc_export.obj_zip_path.exists():
-                obj_mb = self.recipe.output.ifc_export.obj_zip_path.stat().st_size / (1024 * 1024)
+            if obj_zip_path.exists():
+                obj_mb = obj_zip_path.stat().st_size / (1024 * 1024)
                 if progress_callback:
                     progress_callback(
-                        f"OBJ ZIP export complete: {self.recipe.output.ifc_export.obj_zip_path} ({obj_mb:.1f} MB)",
+                        f"OBJ ZIP export complete: {obj_zip_path} ({obj_mb:.1f} MB)",
                         "success",
                     )
 

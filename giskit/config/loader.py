@@ -79,6 +79,9 @@ class ProviderConfig(BaseModel):
     country: Optional[str] = Field(None, description="Country code (ISO 3166)")
     homepage: Optional[str] = Field(None, description="Provider homepage URL")
     license: Optional[str] = Field(None, description="Data license")
+    license_url: Optional[str] = Field(None, description="Data license URL")
+    attribution: Optional[str] = Field(None, description="Required source credit")
+    attribution_url: Optional[str] = Field(None, description="Attribution or copyright URL")
 
     # Defaults applied to all services
     defaults: dict[str, Any] = Field(default_factory=dict, description="Default settings")

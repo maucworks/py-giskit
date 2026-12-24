@@ -131,7 +131,9 @@ class Protocol(ABC):
             Async HTTP client instance
         """
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self.timeout)
+            # Some APIs (e.g. api.3dbag.nl) 307-redirect to a versioned
+            # archive endpoint; httpx preserves method/body for 307/308.
+            self._client = httpx.AsyncClient(timeout=self.timeout, follow_redirects=True)
         return self._client
 
     async def __aenter__(self) -> "Protocol":
