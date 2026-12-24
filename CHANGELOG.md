@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Color Customization**: Support for custom colors in IFC/GLB exports via `colors` field in export config
 
 ### Fixed
+- **Pandas 3 Compatibility**: Constrain pandas to `<3.0` for the GeoPandas 0.14 output stack; pandas 3's default StringDtype otherwise breaks GeoPackage, GeoJSON, Shapefile, and FlatGeobuf writes
 - **CRITICAL**: WFS protocol bbox transformation - now correctly transforms from WGS84 to service's native CRS (e.g., EPSG:28992)
 - **GLB Material Export**: GLB files now correctly show multiple materials (red roofs, beige walls, gray floors) instead of merging all surfaces into a single red material - uses color-based material IDs to preserve distinct materials
 - **IFC Blender Compatibility**: IFC files now display all building surfaces (roof/wall/floor) in Blender instead of only the first surface - each surface is now a separate element
