@@ -178,6 +178,11 @@ records travel into the artifacts so redistribution keeps the credit intact:
 | GLB | `asset.copyright` plus `asset.extras.giskit_sources` |
 | OBJ ZIP | `sources` in `manifest.json`, `README.txt`, and OBJ/MTL comment headers |
 
+When appending to an existing GeoPackage, attribution from earlier runs is
+merged with the new records instead of being discarded. GeoJSON attribution is
+inserted as a streaming foreign member without loading the feature collection
+into memory. Release publication runs only after the test and lint jobs pass.
+
 For 3D BAG the record carries the required credit "© 3DBAG by tudelft3d and
 3DGI", a link to https://docs.3dbag.nl/en/copyright/, and the CC BY 4.0 license
 URL. Programmatic access:

@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import os
 import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
+
+logger = logging.getLogger(__name__)
+
+
+def _attr(obj: Any, name: str, default: Any = None) -> Any:
+    """Read a field from either a mapping or an object."""
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
 
 
 @dataclass(frozen=True)
@@ -70,6 +82,41 @@ class SourceAttribution:
         return data
 
     @classmethod
+    async def from_provider(
+        cls, provider: Any, dataset: Any, layers: Iterable[str] = ()
+    ) -> "SourceAttribution":
+        """Resolve a source record through a provider's public metadata API."""
+        service = _attr(dataset, "service") or _attr(dataset, "provider")
+        provider_name = _attr(dataset, "provider")
+
+        async def _resolve(value: Any) -> dict[str, Any]:
+            if asyncio.iscoroutine(value):
+                value = await value
+            if not isinstance(value, dict):
+                return {}
+            return {k: v for k, v in value.items() if v is None or isinstance(v, str)}
+
+        try:
+            metadata = await _resolve(provider.get_metadata())
+        except Exception as e:
+            logger.warning("Could not read metadata for source attribution: %s", e)
+            metadata = {}
+
+        try:
+            service_info = await _resolve(provider.get_service_info(service))
+        except Exception as e:
+            logger.warning("Could not read service info for source attribution: %s", e)
+            service_info = {}
+
+        return cls.from_metadata(
+            provider=provider_name,
+            service=service,
+            metadata=metadata,
+            service_info=service_info,
+            layers=layers,
+        )
+
+    @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SourceAttribution":
         """Deserialize a source record from JSON or GeoPackage values."""
         return cls(
@@ -104,6 +151,36 @@ def merge_sources(sources: Iterable[SourceAttribution]) -> list[SourceAttributio
         else:
             merged[key] = source.with_layers(source.layers)
     return list(merged.values())
+
+
+def combine_sources(
+    existing: Iterable[SourceAttribution], incoming: Iterable[SourceAttribution]
+) -> list[SourceAttribution]:
+    """Merge incoming records into existing ones, ignoring transformation text.
+
+    Used when appending to an existing artifact: preserves attribution for
+    layers written by earlier runs while refreshing the changes description.
+    """
+    merged: dict[tuple[Any, ...], SourceAttribution] = {}
+    order: list[tuple[Any, ...]] = []
+    for source in (*existing, *incoming):
+        key = (
+            source.provider,
+            source.service,
+            source.source_url,
+            source.attribution,
+            source.attribution_url,
+            source.license,
+            source.license_url,
+        )
+        if key not in merged:
+            order.append(key)
+            merged[key] = source
+        else:
+            merged[key] = merged[key].with_layers((*merged[key].layers, *source.layers))
+            if source.changes:
+                merged[key] = merged[key].with_changes(source.changes)
+    return [merged[key] for key in order]
 
 
 def with_changes(sources: Sequence[SourceAttribution], changes: str) -> list[SourceAttribution]:
@@ -152,19 +229,82 @@ def read_sources_json(path: Path) -> list[SourceAttribution]:
     return [SourceAttribution.from_dict(item) for item in payload["sources"]]
 
 
+def _last_non_whitespace(file_obj: Any, limit: int) -> int:
+    """Byte offset of the last non-whitespace byte before ``limit``."""
+    pos = limit
+    while pos > 0:
+        start = max(0, pos - 65536)
+        file_obj.seek(start)
+        chunk = file_obj.read(pos - start)
+        stripped = chunk.rstrip(b" \t\r\n")
+        if stripped:
+            return start + len(stripped) - 1
+        pos = start
+    raise ValueError("Empty GeoJSON document")
+
+
 def write_geojson_sources(path: Path, sources: Sequence[SourceAttribution]) -> None:
-    """Embed source records as a GeoJSON foreign member."""
+    """Embed source records as a GeoJSON foreign member without loading features."""
     if not sources:
         return
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["giskit_sources"] = [source.to_dict() for source in sources]
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    encoded = json.dumps([source.to_dict() for source in sources], ensure_ascii=False).encode(
+        "utf-8"
+    )
+    # A second call on an already attributed file needs replacement rather
+    # than a duplicate foreign member. This is uncommon, so keep the normal
+    # large-file path streaming and use the safe JSON rewrite only here.
+    with path.open("rb") as probe:
+        tail = b""
+        while chunk := probe.read(65536):
+            if b'"giskit_sources"' in tail + chunk:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["giskit_sources"] = [source.to_dict() for source in sources]
+                path.write_text(
+                    json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
+                return
+            tail = chunk[-32:]
+
+    with path.open("rb") as src:
+        if src.read(1) != b"{":
+            raise ValueError(f"Not a GeoJSON object: {path}")
+        end_pos = _last_non_whitespace(src, os.fstat(src.fileno()).st_size)
+        if end_pos == 0:
+            raise ValueError(f"Empty GeoJSON object: {path}")
+        src.seek(end_pos)
+        if src.read(1) != b"}":
+            raise ValueError(f"Malformed GeoJSON closing brace: {path}")
+        prev_pos = _last_non_whitespace(src, end_pos)
+        src.seek(prev_pos)
+        needs_comma = src.read(1) != b","
+
+        temp_path = path.with_name(path.name + ".sources.tmp")
+        try:
+            with temp_path.open("wb") as dst:
+                dst.write(b"{")
+                src.seek(1)
+                remaining = end_pos - 1
+                while remaining > 0:
+                    chunk = src.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    remaining -= len(chunk)
+                if needs_comma:
+                    dst.write(b",")
+                dst.write(b'\n  "giskit_sources": ' + encoded + b"\n}\n")
+            os.replace(temp_path, path)
+        finally:
+            if temp_path.exists():
+                temp_path.unlink()
 
 
 def write_gpkg_sources(path: Path, sources: Sequence[SourceAttribution]) -> None:
-    """Write a standards-compliant aspatial ``_sources`` GeoPackage table."""
+    """Write or update a standards-compliant aspatial ``_sources`` GeoPackage table."""
     if not sources:
         return
+    records = combine_sources(read_gpkg_sources(path), sources) if path.exists() else list(sources)
 
     with sqlite3.connect(path) as connection:
         connection.execute('DROP TABLE IF EXISTS "_sources"')
@@ -202,7 +342,7 @@ def write_gpkg_sources(path: Path, sources: Sequence[SourceAttribution]) -> None
                     source.license_url,
                     source.changes,
                 )
-                for source in sources
+                for source in records
             ],
         )
         connection.execute("DELETE FROM gpkg_contents WHERE table_name = '_sources'")
@@ -216,6 +356,8 @@ def write_gpkg_sources(path: Path, sources: Sequence[SourceAttribution]) -> None
 
 def read_gpkg_sources(path: Path) -> list[SourceAttribution]:
     """Read source records from a GeoPackage, returning none for older files."""
+    if not path.exists():
+        return []
     with sqlite3.connect(path) as connection:
         table_exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sources'"
@@ -248,6 +390,7 @@ def read_gpkg_sources(path: Path) -> list[SourceAttribution]:
 
 __all__ = [
     "SourceAttribution",
+    "combine_sources",
     "format_sources_text",
     "merge_sources",
     "read_gpkg_sources",

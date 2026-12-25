@@ -21,6 +21,38 @@ from giskit.providers.base import get_provider
 logger = logging.getLogger(__name__)
 
 
+def _dataset_value(dataset: Any, field: str, default: Any = None) -> Any:
+    if isinstance(dataset, dict):
+        return dataset.get(field, default)
+    return getattr(dataset, field, default)
+
+
+async def collect_recipe_sources(
+    datasets: list[Any], layers_by_dataset: list[list[str]] | None = None
+) -> list[SourceAttribution]:
+    """Resolve source attribution for a recipe or saved dataset list.
+
+    Used by the runner and by consumers inspecting an existing delivery
+    without downloading the data again.
+    """
+    resolved: list[SourceAttribution] = []
+    for index, dataset in enumerate(datasets):
+        provider_name = _dataset_value(dataset, "provider")
+        if not provider_name:
+            continue
+        layers = (
+            layers_by_dataset[index]
+            if layers_by_dataset and index < len(layers_by_dataset)
+            else (_dataset_value(dataset, "layers") or [])
+        )
+        try:
+            provider = get_provider(provider_name)
+            resolved.append(await SourceAttribution.from_provider(provider, dataset, layers))
+        except Exception as e:
+            logger.warning("Could not resolve attribution for %s: %s", provider_name, e)
+    return merge_sources(resolved)
+
+
 class RecipeRunner:
     """Executes recipes to download and process spatial data.
 
@@ -184,38 +216,7 @@ class RecipeRunner:
         self, provider: Any, dataset: Dataset, layers: list[str]
     ) -> SourceAttribution:
         """Build an attribution record for one successful dataset download."""
-        service = dataset.service or dataset.provider
-
-        metadata: dict[str, Any] = {}
-        try:
-            value = provider.get_metadata()
-            if asyncio.iscoroutine(value):
-                value = await value
-            if isinstance(value, dict):
-                metadata = value
-        except Exception as e:  # attribution must never break a download
-            logger.warning("Could not read metadata for source attribution: %s", e)
-
-        service_info: dict[str, Any] = {}
-        try:
-            value = provider.get_service_info(service)
-            if asyncio.iscoroutine(value):
-                value = await value
-            if isinstance(value, dict):
-                service_info = value
-        except Exception as e:
-            logger.warning("Could not read service info for source attribution: %s", e)
-
-        def clean(data: dict[str, Any]) -> dict[str, Any]:
-            return {k: v for k, v in data.items() if v is None or isinstance(v, str)}
-
-        return SourceAttribution.from_metadata(
-            provider=dataset.provider,
-            service=service,
-            metadata=clean(metadata),
-            service_info=clean(service_info),
-            layers=layers,
-        )
+        return await SourceAttribution.from_provider(provider, dataset, layers)
 
     def _normalize_layer_names(
         self,
